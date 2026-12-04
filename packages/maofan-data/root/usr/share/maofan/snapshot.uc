@@ -63,6 +63,35 @@ try {
 let include_history = !!(req && req.history);
 
 let now = time();
+
+// Cross-request section cache. rpcd spawns a fresh ucode process per poll
+// (every 3s per open tab), so heavy, slow-changing probes are recomputed
+// at most once per TTL here and shared across all tabs instead of being
+// repeated per request.
+const SEC_CACHE_PATH = '/tmp/maofan-sec.json';
+const SEC_CACHE_TMP = '/tmp/maofan-sec.json.new';
+const SEC_TTL = {
+	hints: 10, leases: 10, wireless: 8, conn_ip: 6,
+	accounting: 15, ports: 10, usb_ports: 60
+};
+let sec_cache = parse(fs.readfile(SEC_CACHE_PATH));
+if (type(sec_cache) != 'object' || type(sec_cache.ts) != 'object' || type(sec_cache.val) != 'object')
+	sec_cache = { ts: {}, val: {} };
+let sec_dirty = false;
+
+function sec_fresh(key) {
+	let t = sec_cache.ts[key];
+	return t != null && t <= now && (now - t) <= SEC_TTL[key];
+}
+function sec_get(key) {
+	return sec_fresh(key) ? sec_cache.val[key] : null;
+}
+function sec_set(key, val) {
+	sec_cache.ts[key] = now;
+	sec_cache.val[key] = val;
+	sec_dirty = true;
+}
+
 let board = call('system', 'board');
 let info = call('system', 'info');
 
@@ -126,7 +155,13 @@ for (let z in fs.glob('/sys/class/thermal/thermal_zone*') ?? []) {
 }
 let cpu_temp = length(cpu_temps) ? max(...cpu_temps) : (length(all_temps) ? max(...all_temps) : null);
 
-let hints = call('luci-rpc', 'getHostHints');
+let hints;
+if (sec_fresh('hints'))
+	hints = sec_get('hints') ?? {};
+else {
+	hints = call('luci-rpc', 'getHostHints');
+	sec_set('hints', hints);
+}
 let names = {};
 for (let mac, v in hints)
 	names[lc(mac)] = v;
@@ -222,7 +257,14 @@ cfg.foreach('maofan', 'device', (s) => {
 
 // Load DHCP leases & static host bindings
 let dhcp_leases_map = {};
-for (let lease in (call('luci-rpc', 'getDHCPLeases').dhcp_leases ?? [])) {
+let leases;
+if (sec_fresh('leases'))
+	leases = sec_get('leases') ?? {};
+else {
+	leases = call('luci-rpc', 'getDHCPLeases');
+	sec_set('leases', leases);
+}
+for (let lease in (leases.dhcp_leases ?? [])) {
 	if (lease?.macaddr)
 		dhcp_leases_map[lc(lease.macaddr)] = lease;
 }
@@ -284,41 +326,48 @@ function format_wifi_encryption(enc) {
 
 let wireless = {};
 let radios = [];
-for (let radio in (call('iwinfo', 'devices').devices ?? [])) {
-	let rinfo = call('iwinfo', 'info', { device: radio });
-	let assoc = call('iwinfo', 'assoclist', { device: radio }).results ?? [];
-	let band = (rinfo.frequency ?? 0) >= 5000 ? '5 GHz' : '2.4 GHz';
-	if (rinfo.mode == 'Master' && type(rinfo.ssid) == 'string' && length(rinfo.ssid)) {
-		push(radios, {
-			device: radio,
-			ssid: rinfo.ssid,
-			band: band,
-			channel: rinfo.channel ?? null,
-			frequency: rinfo.frequency ?? null,
-			htmode: rinfo.htmode ?? null,
-			encryption: format_wifi_encryption(rinfo.encryption),
-			clients: length(assoc)
-		});
-	}
-	for (let station in assoc) {
-		if (station.mac) {
-			let rx_rate = station.rx?.rate ? int(station.rx.rate / 100.0 + 0.5) / 10.0 : null;
-			let tx_rate = station.tx?.rate ? int(station.tx.rate / 100.0 + 0.5) / 10.0 : null;
-			wireless[lc(station.mac)] = {
+if (sec_fresh('wireless')) {
+	let wf = sec_get('wireless') ?? {};
+	wireless = wf.wireless ?? {};
+	radios = wf.radios ?? [];
+} else {
+	for (let radio in (call('iwinfo', 'devices').devices ?? [])) {
+		let rinfo = call('iwinfo', 'info', { device: radio });
+		let assoc = call('iwinfo', 'assoclist', { device: radio }).results ?? [];
+		let band = (rinfo.frequency ?? 0) >= 5000 ? '5 GHz' : '2.4 GHz';
+		if (rinfo.mode == 'Master' && type(rinfo.ssid) == 'string' && length(rinfo.ssid)) {
+			push(radios, {
+				device: radio,
+				ssid: rinfo.ssid,
 				band: band,
-				signal: station.signal,
-				noise: station.noise,
-				connected_time: station.connected_time,
-				wifi_gen: detect_wifi_gen(station),
-				mhz: station.rx?.mhz ?? station.tx?.mhz ?? null,
-				nss: station.rx?.nss ?? station.tx?.nss ?? null,
-				rx_rate: rx_rate,
-				tx_rate: tx_rate
-			};
+				channel: rinfo.channel ?? null,
+				frequency: rinfo.frequency ?? null,
+				htmode: rinfo.htmode ?? null,
+				encryption: format_wifi_encryption(rinfo.encryption),
+				clients: length(assoc)
+			});
+		}
+		for (let station in assoc) {
+			if (station.mac) {
+				let rx_rate = station.rx?.rate ? int(station.rx.rate / 100.0 + 0.5) / 10.0 : null;
+				let tx_rate = station.tx?.rate ? int(station.tx.rate / 100.0 + 0.5) / 10.0 : null;
+				wireless[lc(station.mac)] = {
+					band: band,
+					signal: station.signal,
+					noise: station.noise,
+					connected_time: station.connected_time,
+					wifi_gen: detect_wifi_gen(station),
+					mhz: station.rx?.mhz ?? station.tx?.mhz ?? null,
+					nss: station.rx?.nss ?? station.tx?.nss ?? null,
+					rx_rate: rx_rate,
+					tx_rate: tx_rate
+				};
+			}
 		}
 	}
+	sort(radios, (a, b) => (b.frequency ?? 0) - (a.frequency ?? 0));
+	sec_set('wireless', { radios: radios, wireless: wireless });
 }
-sort(radios, (a, b) => (b.frequency ?? 0) - (a.frequency ?? 0));
 
 // Wi-Fi temperature (open-source mac80211/hwmon + MTK closed-source iwpriv fallback)
 let wifi_temps = [];
@@ -409,18 +458,20 @@ function collect_features() {
 }
 let features = collect_features();
 
-// Fast per-IP active connection counter from /proc/net/nf_conntrack
+// Per-IP active connection counter from /proc/net/nf_conntrack.
+// Aggregated in one awk pass and cached: a full ucode regex scan of a
+// busy (thousands-of-flows) table was the dominant cost of every poll.
 let conn_by_ip = {};
-let raw_ct = fs.readfile('/proc/net/nf_conntrack');
-if (raw_ct) {
-	for (let line in split(raw_ct, '\n')) {
-		let m = match(line, /\bsrc=([0-9a-fA-F:.]+)\s+dst=([0-9a-fA-F:.]+)/);
-		if (!m)
-			continue;
-		conn_by_ip[m[1]] = (conn_by_ip[m[1]] ?? 0) + 1;
-		if (m[2] != m[1])
-			conn_by_ip[m[2]] = (conn_by_ip[m[2]] ?? 0) + 1;
+if (sec_fresh('conn_ip')) {
+	conn_by_ip = sec_get('conn_ip') ?? {};
+} else if (fs.access('/proc/net/nf_conntrack')) {
+	let ct_out = command("awk '{ s=\"\"; d=\"\"; for (i = 1; i <= NF; i++) { if (s == \"\" && $i ~ /^src=/) s = substr($i, 5); else if (d == \"\" && $i ~ /^dst=/) { d = substr($i, 5); break } } if (s != \"\") { c[s]++; if (d != \"\" && d != s) c[d]++ } } END { for (k in c) print c[k], k }' /proc/net/nf_conntrack 2>/dev/null");
+	for (let line in split(ct_out, '\n')) {
+		let m = match(line, /^(\d+)\s+(\S+)$/);
+		if (m)
+			conn_by_ip[m[2]] = +m[1];
 	}
+	sec_set('conn_ip', conn_by_ip);
 }
 
 // Build verified online clients list:
@@ -494,7 +545,13 @@ for (let mac, client in online_map) {
 	});
 }
 
-let usage = parse(command('/usr/libexec/maofan-run accounting 2>/dev/null'));
+let usage;
+if (sec_fresh('accounting'))
+	usage = sec_get('accounting');
+else {
+	usage = parse(command('/usr/libexec/maofan-run accounting 2>/dev/null'));
+	sec_set('accounting', usage);
+}
 let totals = {};
 if (type(usage?.columns) == 'array') {
 	let cols = {};
@@ -765,7 +822,13 @@ function collect_ports(wans, lan_status, uplink_role) {
 	return ports;
 }
 
-let ports = collect_ports(wan_info.wans, lan, wan_info.role);
+let ports;
+if (sec_fresh('ports'))
+	ports = sec_get('ports') ?? [];
+else {
+	ports = collect_ports(wan_info.wans, lan, wan_info.role);
+	sec_set('ports', ports);
+}
 
 function collect_usb_ports() {
 	let hubs = [];
@@ -845,7 +908,13 @@ function collect_usb_ports() {
 	return result;
 }
 
-let usb_ports = collect_usb_ports();
+let usb_ports;
+if (sec_fresh('usb_ports'))
+	usb_ports = sec_get('usb_ports') ?? [];
+else {
+	usb_ports = collect_usb_ports();
+	sec_set('usb_ports', usb_ports);
+}
 
 // Detect nlbwmon accounting cycle label
 let nlbw_period = '本期';
@@ -1234,6 +1303,11 @@ if (include_history && cache_valid) {
 		wan: cache.wan_samples ?? [],
 		devices: cache.devices ?? {}
 	};
+}
+
+if (sec_dirty) {
+	fs.writefile(SEC_CACHE_TMP, sprintf('%J', sec_cache));
+	fs.rename(SEC_CACHE_TMP, SEC_CACHE_PATH);
 }
 
 print(response, '\n');

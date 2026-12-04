@@ -28,6 +28,7 @@ const WALLPAPER_PATH = '/tmp/maofan-wallpapers.json';
 const WALLPAPER_LOCK = '/tmp/maofan-wallpapers.lock';
 const WALLPAPER_REFRESH_INTERVAL = 21600; // 6 hours
 const WALLPAPER_RETRY_COOLDOWN = 900; // 15 minutes
+const SEC_CACHE_PATH = '/tmp/maofan-sec.json';
 
 let running = true;
 signal('SIGTERM', () => { running = false; });
@@ -217,6 +218,7 @@ let prev_totals_mono = null;
 let last_device_poll_mono = -DEVICE_INTERVAL;
 let last_nat_attempt_mono = -NAT_RETRY_COOLDOWN;
 let last_wp_attempt_mono = -WALLPAPER_RETRY_COOLDOWN;
+let last_warm_mono = -6;
 let last_wan_state = {};
 let wan_latencies = {};
 let gateway_latency_ms = null;
@@ -1003,6 +1005,20 @@ while (running) {
 		if (wp_need) {
 			last_wp_attempt_mono = mono;
 			system("if mkdir '" + WALLPAPER_LOCK + "' 2>/dev/null; then ( trap 'rmdir \"" + WALLPAPER_LOCK + "\" 2>/dev/null' EXIT; /usr/libexec/maofan-run wallpapers ) </dev/null >/dev/null 2>&1 & fi");
+		}
+	}
+
+	// 7. Keep the snapshot section cache warm only while the dashboard is in
+	// active use (cache touched within the last minute), so a page refresh
+	// never waits on a cold full-collection pass. Idle => zero extra cost.
+	if (mono != null && (mono - last_warm_mono) >= 6) {
+		let sec_st = fs.stat(SEC_CACHE_PATH);
+		if (sec_st != null) {
+			let sec_age = now - sec_st.mtime;
+			if (sec_age >= 6 && sec_age < 60) {
+				last_warm_mono = mono;
+				system("ucode /usr/share/maofan/snapshot.uc </dev/null >/dev/null 2>&1 &");
+			}
 		}
 	}
 

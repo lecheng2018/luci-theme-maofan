@@ -737,6 +737,7 @@ function mount(root, api) {
 	var timer = null;
 	var latest = null;
 	var errorText = '';
+	var fails = 0;
 	var ui = null;
 	var rowMap = new Map();
 	var latestDeviceList = [];
@@ -2658,10 +2659,8 @@ function mount(root, api) {
 	async function tick() {
 		if (stopped || busy)
 			return;
-		if (document.hidden) {
-			schedule(5000);
-			return;
-		}
+		if (document.hidden)
+			return; // paused: onVisibilityChange resumes once the tab is shown again
 		busy = true;
 		var myEpoch = settingsEpoch;
 		try {
@@ -2672,9 +2671,14 @@ function mount(root, api) {
 			if (!s || !s.board || !s.wan)
 				throw Error('数据接口不可用');
 			errorText = '';
+			fails = 0;
 			s._previous = last;
 			updateView(s);
 			last = Object.assign({}, s, { _previous: null, history: null });
+			// Persist the frame for instant rendering on the next page load.
+			try {
+				sessionStorage.setItem('maofan-boot', JSON.stringify(Object.assign({}, last, { _mf_samples: samples.slice(-300) })));
+			} catch (e) {}
 			lastTickTime = s.time || Math.floor(Date.now() / 1000);
 			if (first && window.location && window.location.hash === '#settings') {
 				if (window.history && window.history.replaceState)
@@ -2684,6 +2688,7 @@ function mount(root, api) {
 			}
 			first = false;
 		} catch (e) {
+			fails++;
 			if (myEpoch !== settingsEpoch)
 				return;
 			errorText = '数据更新失败：' + (e.message || e);
@@ -2694,11 +2699,36 @@ function mount(root, api) {
 			}
 		} finally {
 			busy = false;
-			schedule(myEpoch !== settingsEpoch ? 80 : 3000);
+			if (myEpoch !== settingsEpoch)
+				schedule(80);
+			else if (!document.hidden) {
+				// Exponential backoff on RPC failure: when rpcd/ucode is already
+				// struggling, hammering it every 3s just keeps the CPU pinned.
+				if (fails > 0)
+					schedule(Math.min(3000 * (1 << Math.min(fails, 3)), 24000));
+				else
+					schedule(3000);
+			}
 		}
 	}
 
 	root.appendChild(el('p', 'mf-note', '正在读取路由器数据…'));
+	// Instant first frame: paint the last snapshot from this browser session
+	// while the first live update is in flight, instead of a bare spinner.
+	try {
+		var boot = JSON.parse(sessionStorage.getItem('maofan-boot') || 'null');
+		if (boot && boot.board && boot.wan) {
+			var bs = Array.isArray(boot._mf_samples) ? boot._mf_samples : [];
+			delete boot._mf_samples;
+			boot._previous = null;
+			boot.history = null;
+			var bootNow = Math.floor(Date.now() / 1000);
+			samples = bs.filter(function(pt) {
+				return pt && Number.isFinite(pt.time) && pt.time > bootNow - 900 && pt.time <= bootNow + 10;
+			});
+			updateView(boot);
+		}
+	} catch (e) {}
 	tick();
 	return cleanup;
 }
