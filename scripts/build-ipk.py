@@ -9,7 +9,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'dist'
 OUT.mkdir(exist_ok=True)
-VERSION = '1.1.0-r1'
+VERSION = '1.2.0-r1'  # 5585F line: upstream v1.1.0 + perf (snapshot section cache, cache warming, boot frame, backoff, pause-on-hidden)
 BUILD_MTIME = int(time.time())
 
 DEPS = {
@@ -69,7 +69,8 @@ for pkg, deps in DEPS.items():
 			continue
 		for f in sorted(base.rglob('*')):
 			if f.is_file():
-				path = prefix + str(f.relative_to(base))
+				# tar member names must use POSIX '/' even when building on Windows
+				path = (prefix + str(f.relative_to(base))).replace('\\', '/')
 				mode = 0o755 if is_executable(path) else 0o644
 				files.append(('./' + path, f.read_bytes(), mode))
 

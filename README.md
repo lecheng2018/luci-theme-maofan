@@ -1,3 +1,24 @@
+# MaoFan 5585F 专用版（FiberHome HG5585F / QWRT）
+
+> 本仓库是 [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) 的 **HG5585F 定制 fork**（v1.2.0-r1 = 上游 v1.1.0 全部功能 + 性能优化），针对烽火 HG5585F（QWRT 25.12，aarch64）实机验证。
+>
+> 相比上游的改动：
+> - **snapshot 跨请求段缓存**（`/tmp/maofan-sec.json`，按 TTL 共享 host hints / DHCP 租约 / iwinfo / conntrack 计数 / nlbwmon 转储 / 端口与 USB 清单），conntrack 每 IP 计数改为单次 awk 聚合——3s 轮询热跑 **~1.3s → 0.22s**
+> - **collector 按需保热**：仪表盘使用中自动预热过期缓存段，页面关闭后零额外开销
+> - **仪表盘首帧秒开**：`sessionStorage` 缓存上一帧快照，刷新立即渲染旧数据（实测刷新出数据 1044ms → 550ms）
+> - **隐藏即停 + 失败退避**：标签页切后台停止轮询，RPC 连续失败按 3s→6s→12s→24s 退避
+> - 采集周期默认 `interval=5`；更新检查指向本仓库 Releases
+>
+> 一键安装（本 fork）：
+>
+> ```sh
+> sh -c "$(curl -fsSL https://raw.githubusercontent.com/lecheng2018/luci-theme-maofan/main/install.sh || wget -qO- https://raw.githubusercontent.com/lecheng2018/luci-theme-maofan/main/install.sh)"
+> ```
+>
+> 国内加速：`MIRROR=https://ghfast.top/ sh -c "$(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/lecheng2018/luci-theme-maofan/main/install.sh)"`
+
+---
+
 # MaoFan（猫点饭 OpenWrt 主题与家庭网络仪表盘）
 
 专为 **OpenWrt / ImmortalWrt / iStoreOS（23.05 / 24.10 / 25.12+ ucode LuCI）** 打造的现代极简主题与家庭网络仪表盘。  

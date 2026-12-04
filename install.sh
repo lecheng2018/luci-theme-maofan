@@ -1,14 +1,15 @@
 #!/bin/sh
 # MaoFan（猫点饭）OpenWrt / ImmortalWrt 一键安装、升级与卸载脚本
 # 兼容 OpenWrt / ImmortalWrt / iStoreOS 23.05 / 24.10 (opkg) 及 25.12+ (apk)
-# 项目主页：https://github.com/huladabang/luci-theme-maofan
+# 本 fork 为 FiberHome HG5585F（QWRT）专用线，含性能优化
+# 上游项目：https://github.com/huladabang/luci-theme-maofan
 
 set -eu
 
-REPO="huladabang/luci-theme-maofan"
-DEFAULT_VER="1.1.0"
+REPO="lecheng2018/luci-theme-maofan"
+DEFAULT_VER="1.2.0"
 DEFAULT_REL="r1"
-META_URL="https://mao.fan/openwrt/theme/latest.json"
+META_URL=""
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 MANIFEST_FILE="/etc/maofan/installed-files.list"
 
@@ -201,13 +202,15 @@ if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 300 ] 2>/dev/null; then
 	die "路由器剩余存储空间不足（当前约 ${avail_kb} KB，至少需要 300 KB）"
 fi
 
-# 解析版本号
+# 解析版本号（fork 线以本仓库 GitHub Releases 为准，不使用上游 mao.fan 元数据）
 detect_latest_version() {
-	raw="$(fetch_text "$META_URL" 5 || true)"
-	ver="$(printf '%s' "$raw" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | head -n 1)"
-	if [ -n "$ver" ]; then
-		printf '%s\n' "$ver"
-		return 0
+	if [ -n "$META_URL" ]; then
+		raw="$(fetch_text "$META_URL" 5 || true)"
+		ver="$(printf '%s' "$raw" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | head -n 1)"
+		if [ -n "$ver" ]; then
+			printf '%s\n' "$ver"
+			return 0
+		fi
 	fi
 	raw="$(fetch_text "$API_URL" 6 || true)"
 	ver="$(printf '%s' "$raw" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\{0,1\}\([0-9][0-9.]*\)".*/\1/p' | head -n 1)"
