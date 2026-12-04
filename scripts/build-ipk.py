@@ -9,7 +9,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'dist'
 OUT.mkdir(exist_ok=True)
-VERSION = '1.2.0-r1'  # 5585F line: upstream v1.1.0 + perf (snapshot section cache, cache warming, boot frame, backoff, pause-on-hidden)
+VERSION = '1.2.0-r2'  # 5585F line: upstream v1.1.0 + perf + PON telemetry card
 BUILD_MTIME = int(time.time())
 
 DEPS = {
