@@ -2542,6 +2542,22 @@ html[data-darkmode="true"] .mf-dot.is-down {
 	margin-bottom: 16px;
 }
 
+.mf-pon-mode {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--mf-muted);
+	margin-left: 6px;
+}
+
+.mf-pon-card .mf-row {
+	border-bottom: 1px solid var(--mf-border);
+	font-size: 13px;
+}
+
+.mf-pon-card .mf-row:last-child {
+	border-bottom: 0;
+}
+
 .mf-equal-card {
 	display: flex;
 	flex-direction: column;

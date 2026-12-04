@@ -1576,6 +1576,41 @@ function mount(root, api) {
 			internetRows
 		]);
 
+		// PON optical line card (PON-capable firmware only; hidden when no PON line)
+		var ponCard = el('section', 'mf-card mf-equal-card mf-pon-card');
+		var ponModeText = el('span', 'mf-pon-mode', '—');
+		var ponStatePill = el('span', 'mf-badge-sm muted', '—');
+		var ponHeadExtra = add(el('div', 'mf-inet-head-extra'), [ponStatePill]);
+		function ponRow(label) {
+			var valEl = el('strong', 'mf-row-val', '—');
+			var rowEl = add(el('div', 'mf-row'), [el('span', 'mf-row-label', label), valEl]);
+			return { row: rowEl, valEl: valEl };
+		}
+		var ponSignalRow = ponRow('光信号');
+		var ponReadyRow = ponRow('服务就绪');
+		var ponRxRow = ponRow('收光功率');
+		var ponTxRow = ponRow('发光功率');
+		var ponTempRow = ponRow('模块温度');
+		var ponIdRow = ponRow('ONU ID');
+		var ponRows = add(el('div', 'mf-internet-rows'), [
+			ponSignalRow.row,
+			ponReadyRow.row,
+			ponRxRow.row,
+			ponTxRow.row,
+			ponTempRow.row,
+			ponIdRow.row
+		]);
+		add(ponCard, [
+			add(el('div', 'mf-card-head mf-ports-card-head'), [
+				add(el('div', 'mf-card-title-left'), [
+					icon('link', 'mf-card-ico'),
+					add(el('div', ''), [el('h3', '', '光线路 PON'), ponModeText]),
+				]),
+				ponHeadExtra
+			]),
+			ponRows
+		]);
+
 		// Clients card (Online / Offline tabs + Month / Today traffic period switch)
 		var devicesCard = el('section', 'mf-card mf-devices-card');
 		var tabOnlineBtn = el('button', 'mf-seg-btn is-active', '在线 0');
@@ -1733,7 +1768,8 @@ function mount(root, api) {
 
 		var rowMid = add(el('div', 'mf-row-mid'), [
 			trafficCard,
-			internetCard
+			internetCard,
+			ponCard
 		]);
 		var rowBottom = add(el('div', 'mf-row-bottom is-aligned'), [
 			devicesCard,
@@ -1779,6 +1815,15 @@ function mount(root, api) {
 			downNote: downCard.noteEl,
 			upNum: upCard.numEl,
 			upUnit: upCard.unitEl,
+			ponCard: ponCard,
+			ponModeText: ponModeText,
+			ponStatePill: ponStatePill,
+			ponSignalRow: ponSignalRow,
+			ponReadyRow: ponReadyRow,
+			ponRxRow: ponRxRow,
+			ponTxRow: ponTxRow,
+			ponTempRow: ponTempRow,
+			ponIdRow: ponIdRow,
 			upNote: upCard.noteEl,
 			connNum: connNumEl,
 			connMax: connMaxEl,
@@ -2107,6 +2152,64 @@ function mount(root, api) {
 				ui.usbStripEl.style.display = 'none';
 			}
 		}
+	}
+
+	function updatePon(pon) {
+		if (!pon) {
+			ui.ponCard.style.display = 'none';
+			return;
+		}
+		ui.ponCard.style.display = '';
+
+		var MODE = { gpon: 'GPON', xgpon: 'XG-PON', xgspon: 'XGS-PON', 'epon-1g': 'EPON 1G/1G', 'epon-10g-1g': '10G-EPON 10G/1G', 'epon-10g-10g': '10G-EPON 10G/10G' };
+
+		if (pon.error) {
+			setText(ui.ponModeText, '—');
+			setText(ui.ponStatePill, '读取失败');
+			ui.ponStatePill.className = 'mf-badge-sm danger';
+			setText(ui.ponSignalRow.valEl, '—');
+			setText(ui.ponReadyRow.valEl, '—');
+			setText(ui.ponRxRow.valEl, '—');
+			setText(ui.ponTxRow.valEl, '—');
+			setText(ui.ponTempRow.valEl, '—');
+			setText(ui.ponIdRow.valEl, '—');
+			return;
+		}
+
+		var fe = pon.frontend || {};
+		var dp = pon.datapath || {};
+		var rx = pon.rx_power_dbm != null ? pon.rx_power_dbm : (fe.rx_power_dbm != null ? fe.rx_power_dbm : fe.rx_power);
+		var tx = pon.tx_power_dbm != null ? pon.tx_power_dbm : (fe.tx_power_dbm != null ? fe.tx_power_dbm : fe.tx_power);
+		var temp = pon.temperature_celsius != null ? pon.temperature_celsius : (fe.temperature_celsius != null ? fe.temperature_celsius : fe.temperature);
+		var readyRaw = pon.service_ready != null ? pon.service_ready : dp.service_ready;
+
+		var modeLabel = MODE[pon.mode] || pon.mode || '—';
+		setText(ui.ponModeText, modeLabel);
+
+		var onu = pon.registration && pon.registration.onu_state;
+		var registered = onu === 'O5';
+		var stateText = registered ? 'O5 已注册' : (onu || '未注册');
+		setText(ui.ponStatePill, stateText);
+		ui.ponStatePill.className = 'mf-badge-sm ' + (registered ? 'ok' : 'warn');
+
+		var signal = pon.optical_signal === false ? '无' : (pon.optical_signal === true ? '有' : '—');
+		setText(ui.ponSignalRow.valEl, signal);
+
+		var ready = readyRaw == null ? '—' : (readyRaw ? '是' : '否');
+		setText(ui.ponReadyRow.valEl, ready);
+
+		var fmtDbm = function(v) {
+			return (v != null && Number.isFinite(Number(v))) ? Number(v).toFixed(2) : '—';
+		};
+		setText(ui.ponRxRow.valEl, fmtDbm(rx));
+		setText(ui.ponTxRow.valEl, fmtDbm(tx));
+
+		var tempText = (temp != null && Number.isFinite(Number(temp)))
+			? Number(temp).toFixed(1) + ' °C' : '—';
+		setText(ui.ponTempRow.valEl, tempText);
+
+		var onuId = pon.onu_id != null ? String(pon.onu_id) : '—';
+		setText(ui.ponIdRow.valEl, onuId);
 	}
 
 	function updateRadios(radios) {
@@ -2647,6 +2750,7 @@ function mount(root, api) {
 		);
 		ui.featuresWrap.style.display = '';
 
+		updatePon(s.pon);
 		updateRadios(s.radios);
 	}
 

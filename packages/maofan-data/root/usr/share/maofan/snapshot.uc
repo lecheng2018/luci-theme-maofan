@@ -72,7 +72,7 @@ const SEC_CACHE_PATH = '/tmp/maofan-sec.json';
 const SEC_CACHE_TMP = '/tmp/maofan-sec.json.new';
 const SEC_TTL = {
 	hints: 10, leases: 10, wireless: 8, conn_ip: 6,
-	accounting: 15, ports: 10, usb_ports: 60
+	accounting: 15, ports: 10, usb_ports: 60, pon: 30
 };
 let sec_cache = parse(fs.readfile(SEC_CACHE_PATH));
 if (type(sec_cache) != 'object' || type(sec_cache.ts) != 'object' || type(sec_cache.val) != 'object')
@@ -916,6 +916,89 @@ else {
 	sec_set('usb_ports', usb_ports);
 }
 
+// PON line telemetry (HG5585F and other PON gateway firmware):
+// first xpon section from /etc/config/pon + ponctl JSON snapshot.
+// Returns null on firmware without PON support; errors surface as { error: true }.
+function collect_pon() {
+	try {
+		let section = null;
+		let pick_section = (s) => {
+			if (section == null && type(s.device) == 'string' && length(trim(s.device)))
+				section = s;
+		};
+		cfg.foreach('pon', 'xpon', pick_section);
+		if (section == null)
+			cfg.foreach('xpon', 'xpon', pick_section);
+		if (section == null)
+			return null;
+
+		let device = trim(section.device);
+		let mode = type(section.mode) == 'string' ? trim(section.mode) : '';
+		if (!match(device, /^[A-Za-z0-9_.-]{1,32}$/))
+			return { device: device, mode: mode, error: true };
+
+		let ponctl = fs.access('/usr/sbin/ponctl') ? '/usr/sbin/ponctl'
+			: (fs.access('/sbin/ponctl') ? '/sbin/ponctl' : null);
+		if (ponctl == null)
+			return { device: device, mode: mode, error: true };
+
+		let raw = command(ponctl + ' --device ' + device + ' status --json 2>/dev/null');
+		let snap = parse(raw);
+		if (snap == null)
+			return { device: device, mode: mode, error: true };
+
+		let line = snap.line ?? {};
+		let frontend = snap.frontend ?? snap.optical ?? {};
+		let registration = snap.registration ?? snap.onu ?? {};
+		let datapath = snap.datapath ?? snap.data ?? {};
+
+		let num_field = (obj, keys) => {
+			for (let i = 0; i < length(keys); i++) {
+				let v = obj[keys[i]];
+				if (v != null && v !== '') {
+					let n = +v;
+					if (n != null && n == n)
+						return n;
+				}
+			}
+			return null;
+		};
+
+		let ready = datapath.service_ready;
+		if (type(ready) == 'string')
+			ready = (ready == 'true' || ready == '1');
+		else if (type(ready) != 'boolean')
+			ready = null;
+
+		return {
+			device: device,
+			mode: mode,
+			line: line,
+			frontend: frontend,
+			registration: registration,
+			datapath: datapath,
+			rx_power_dbm: num_field(frontend, ['rx_power_dbm', 'rx_power']),
+			tx_power_dbm: num_field(frontend, ['tx_power_dbm', 'tx_power']),
+			temperature_celsius: num_field(frontend, ['temperature_celsius', 'temperature']),
+			onu_state: registration.onu_state ?? null,
+			onu_id: registration.onu_id_valid ? registration.onu_id : null,
+			service_ready: ready,
+			lifecycle: line.lifecycle ?? null,
+			optical_signal: line.optical_signal ?? null
+		};
+	} catch (e) {
+		return null;
+	}
+}
+
+let pon;
+if (sec_fresh('pon'))
+	pon = sec_get('pon');
+else {
+	pon = collect_pon();
+	sec_set('pon', pon);
+}
+
 // Detect nlbwmon accounting cycle label
 let nlbw_period = '本期';
 cfg.foreach('nlbwmon', 'nlbwmon', (s) => {
@@ -1271,6 +1354,7 @@ let response = {
 		samples: cache_valid ? length(cache.wan_samples ?? []) : 0
 	},
 	ports,
+	pon,
 	usb_ports,
 	nat,
 	nat_running: fs.access('/tmp/maofan-nat.lock'),
